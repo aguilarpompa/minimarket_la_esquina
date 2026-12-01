@@ -2,6 +2,8 @@
 require_once __DIR__ . '/includes/session.php';
 requireLogin();
 require_once __DIR__ . '/includes/consulta_ventas.php';
+require_once __DIR__ . '/includes/facturacion_apisperu.php';
+if (empty($db_error) && isset($conexion)) { facturacionEnsure($conexion); }
 
 $saleFilters = saleHistoryFilters($_GET);
 $salePrint = $saleFilters['imprimir'];
@@ -13,13 +15,12 @@ $saleCount = $completedSales = $salesCents = 0;
 $salePage = $salePages = 1;
 $saleOffset = 0;
 $salePageSize = 100;
-$saleReading = false;
 
 try {
-    if (!$conexion->begin_transaction(MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT | MYSQLI_TRANS_START_READ_ONLY)) {
+    if (!empty($db_error) || !($conexion instanceof mysqli)) {
         throw new RuntimeException('No se pudo iniciar la consulta.');
     }
-    $saleReading = true;
+
     $saleCatalogSql = 'SELECT p.id_producto, p.nombre, p.codigo_barra, p.estado FROM producto p';
     $saleCatalogParams = [];
     if ($saleCashierId !== null) {
@@ -30,6 +31,7 @@ try {
     }
     $saleCatalogSql .= ' ORDER BY p.nombre, p.id_producto';
     $saleCatalog = saleHistoryStatement($conexion, $saleCatalogSql, $saleCatalogParams)->get_result()->fetch_all(MYSQLI_ASSOC);
+
     if ($saleFilters['producto'] > 0) {
         $saleSelectedProduct = null;
         foreach ($saleCatalog as $saleProduct) {
@@ -44,6 +46,7 @@ try {
             $saleProductName = $saleSelectedProduct['nombre'];
         }
     }
+
     if (!$saleErrors) {
         $saleWhere = saleHistoryWhere($saleFilters, $saleCashierId);
         $saleFrom = ' FROM venta v
@@ -61,18 +64,17 @@ try {
         $saleRequestedPage = filter_var($_GET['pagina'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $salePage = min($salePages, $saleRequestedPage ?: 1);
         $saleOffset = ($salePage - 1) * $salePageSize;
+
         $saleSql = "SELECT v.id_venta, v.numero_comprobante, v.tipo_comprobante,
             v.fecha_hora, v.estado, v.total, c.nombre AS cliente, u.nombre AS cajero,
+            (SELECT fe.estado_sunat FROM facturacion_electronica fe WHERE fe.VENTA_id_venta = v.id_venta LIMIT 1) AS estado_sunat,
             (SELECT GROUP_CONCAT(DISTINCT p.metodo_pago ORDER BY p.metodo_pago SEPARATOR ', ')
              FROM pago p WHERE p.VENTA_id_venta = v.id_venta) AS medios_pago"
             . $saleFrom . ' ORDER BY v.fecha_hora DESC, v.id_venta DESC';
         if (!$salePrint) $saleSql .= ' LIMIT ' . $salePageSize . ' OFFSET ' . $saleOffset;
         $sales = saleHistoryStatement($conexion, $saleSql, $saleWhere['params'])->get_result()->fetch_all(MYSQLI_ASSOC);
     }
-    if (!$conexion->commit()) throw new RuntimeException('No se pudo completar la consulta.');
-    $saleReading = false;
 } catch (Throwable $exception) {
-    if ($saleReading) $conexion->rollback();
     error_log('Historial de ventas: ' . $exception->getMessage());
     $saleErrors[] = 'No se pudo consultar el historial de ventas. Revisa la conexión a la base de datos y vuelve a intentar.';
     $sales = [];
@@ -165,7 +167,12 @@ require __DIR__ . '/includes/header.php';
                     <?php if (!$sales): ?><tr><td colspan="<?= $salePrint ? 7 : 8 ?>" class="text-center text-muted py-4">No hay ventas que coincidan con el producto, las fechas y la búsqueda seleccionados.</td></tr><?php endif; ?>
                     <?php foreach ($sales as $sale): ?>
                         <tr>
-                            <td class="fw-semibold text-nowrap"><?= e($sale['numero_comprobante']) ?></td>
+                            <td class="fw-semibold text-nowrap">
+                                <?= e($sale['numero_comprobante']) ?>
+                                <?php if (in_array($sale['tipo_comprobante'], ['BOLETA', 'FACTURA'], true)): $fb = facturacionBadgeMeta($sale['estado_sunat'] ?? null); ?>
+                                    <div><span class="badge <?= e($fb['class']) ?>" style="font-size: 0.68rem;"><?= e($fb['label']) ?></span></div>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap"><?= e(date('d/m/Y H:i', strtotime($sale['fecha_hora']))) ?></td>
                             <td><?= e($sale['cliente']) ?></td><td><?= e($sale['cajero']) ?></td>
                             <td><?= e($sale['medios_pago'] ?? 'Sin pago registrado') ?></td>

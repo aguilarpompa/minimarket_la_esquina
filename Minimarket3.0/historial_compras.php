@@ -13,13 +13,12 @@ $totalGeneral = 0.0;
 $purchasePage = $purchasePages = 1;
 $purchaseOffset = 0;
 $purchasePageSize = 100;
-$purchaseReading = false;
 
 try {
-    if (!$conexion->begin_transaction(MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT | MYSQLI_TRANS_START_READ_ONLY)) {
+    if (!empty($db_error) || !($conexion instanceof mysqli)) {
         throw new RuntimeException('No se pudo iniciar la consulta.');
     }
-    $purchaseReading = true;
+
     $purchaseCatalog = purchaseHistoryStatement($conexion, 'SELECT id_producto, nombre, codigo_barra, estado FROM producto ORDER BY nombre, id_producto')->get_result()->fetch_all(MYSQLI_ASSOC);
     if ($purchaseFilters['producto'] > 0) {
         $purchaseSelectedProduct = null;
@@ -57,10 +56,7 @@ try {
         }
         $compras = purchaseHistoryStatement($conexion, $purchaseSql, $purchaseWhere['params'])->get_result()->fetch_all(MYSQLI_ASSOC);
     }
-    if (!$conexion->commit()) throw new RuntimeException('No se pudo completar la consulta.');
-    $purchaseReading = false;
 } catch (Throwable $exception) {
-    if ($purchaseReading) $conexion->rollback();
     error_log('Historial de compras: ' . $exception->getMessage());
     $purchaseErrors[] = 'No se pudo consultar el historial de compras. Revisa la conexión a la base de datos y vuelve a intentar.';
     $compras = [];
