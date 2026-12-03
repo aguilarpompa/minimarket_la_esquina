@@ -25,7 +25,7 @@ $reading = false;
 
 try {
     $activated = kardexEnsure($conexion);
-    if (!$conexion->begin_transaction(MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT | MYSQLI_TRANS_START_READ_ONLY)) {
+    if (!$conexion->begin_transaction()) {
         throw new RuntimeException('No se pudo consultar el inventario.');
     }
     $reading = true;
@@ -63,7 +63,11 @@ try {
     $reading = false;
 } catch (Throwable $exception) {
     if ($reading) {
-        $conexion->rollback();
+        try {
+            $conexion->rollback();
+        } catch (Throwable $rollbackError) {
+            // Ignora errores secundarios al revertir la transacción
+        }
     }
     error_log('Consulta de Kardex: ' . $exception->getMessage());
     $error = $exception instanceof DomainException ? $exception->getMessage() : 'No se pudo consultar el Kardex. Revisa la conexión a la base de datos e intenta nuevamente.';
